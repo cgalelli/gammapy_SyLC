@@ -4,7 +4,11 @@ from astropy.time import Time
 from astropy.coordinates import AltAz
 from regions import PointSkyRegion, CircleSkyRegion
 
-from .simulators import ModifiedTimmerKonig_lightcurve_simulator, Emmanoulopoulos_lightcurve_simulator
+from .simulators import (
+    ModifiedTimmerKonig_lightcurve_simulator,
+    Emmanoulopoulos_lightcurve_simulator,
+    _random_state,
+)
 
 def simulate_flux_points(
     psd_model,
@@ -24,6 +28,8 @@ def simulate_flux_points(
     random_state="random-seed",
     energy_axis_true=None,
     tref=Time("2000-01-01 00:00:00"),
+    mean=1.2,
+    std=0.6,
 ):
     
     """
@@ -37,13 +43,13 @@ def simulate_flux_points(
 
     Parameters:
     -----------
-    psd : callable
-        Target power spectral density function.       
+    psd_model : callable
+        Target power spectral density function.
     psd_params : dict
         Parameters for the PSD model.
     obs_starts : astropy.units.Quantity 
         The start times of the observations.
-    livetimes : astropy.units.Quantity)
+    livetimes : astropy.units.Quantity
         List of livetimes for each observation.
     energy_axis : gammapy.maps.MapAxis 
         The energy axis for the flux points.
@@ -53,11 +59,11 @@ def simulate_flux_points(
         The spectral model to be used for simulation.
     irfs : dict
         Instrument Response Functions.
-    location : astropy.coordinates.EarthLocation)
+    location : astropy.coordinates.EarthLocation
         The location of the observatory.
     pdf_model : callable, optional 
         The probability density function (PDF) model. Required for the "EMM" simulator. Defaults to None.
-    pdf_params : dict, optional)
+    pdf_params : dict, optional
         Parameters for the PDF model. Required for the "EMM" simulator. Defaults to None.
     simu_radius : astropy.units.Quantity, optional
         The radius of the simulated region. Defaults to 5 * u.deg.
@@ -65,12 +71,21 @@ def simulate_flux_points(
         The oversampling factor for the sampling times in the simulation. Defaults to 10.
     simulator : str, optional 
         The light curve simulator to use. Can be "EMM" or "MTK". Defaults to "EMM".
-    random_state : int or 'random-seed', optional
-        Random seed for reproducibility. Default is 'random-seed'.
+    random_state : int, `numpy.random.RandomState` or 'random-seed', optional
+        Random seed for reproducibility. The same generator is used for the light
+        curve simulation and for the Poisson fluctuations of the fake counts, so a
+        fixed seed gives identical flux points. Default is 'random-seed'.
     energy_axis_true : gammapy.maps.MapAxis, optional
         The true energy axis for the dataset.
     tref : astropy.time.Time, optional
         The reference time for the simulation. Defaults to "2000-01-01 00:00:00".
+    mean : float, optional
+        Mean of the simulated (normalised) light curve. Defaults to 1.2.
+    std : float, optional
+        Standard deviation of the simulated (normalised) light curve. Defaults to 0.6.
+        Note that the "MTK" simulator produces Gaussian-distributed values, which can
+        be negative when `std` is comparable to `mean`; use "EMM" with a positive PDF
+        if strictly positive fluxes are required.
 
     Returns:
     --------
@@ -92,7 +107,8 @@ def simulate_flux_points(
             "Please install them to use `simulate_flux_points`."
         ) from e
 
-    livetimes.to(obs_starts.unit)
+    livetimes = livetimes.to(obs_starts.unit)
+    rng = _random_state(random_state)
 
     model_obs_times = np.linspace(obs_starts[0], (obs_starts+livetimes)[-1], len(obs_starts)*oversample)
 
@@ -101,13 +117,18 @@ def simulate_flux_points(
     if simulator == "EMM":
         if pdf_model is None or pdf_params is None:
             raise ValueError("`pdf_model` and `pdf_params` are required for EMM simulator.")
-        model_sim, model_obs_times = Emmanoulopoulos_lightcurve_simulator(pdf_model, psd_model, model_obs_times, pdf_params=pdf_params, psd_params=psd_params, mean=1.2, std=0.6)
+        model_sim, model_obs_times = Emmanoulopoulos_lightcurve_simulator(
+            pdf_model, psd_model, model_obs_times, pdf_params=pdf_params, psd_params=psd_params,
+            random_state=rng, mean=mean, std=std,
+        )
 
-    else:
+    elif simulator == "MTK":
         model_sim, model_obs_times = ModifiedTimmerKonig_lightcurve_simulator(
-            psd_model, model_obs_times, psd_params=psd_params, random_state=random_state, mean=1.2, std=0.6
-            )
-        
+            psd_model, model_obs_times, psd_params=psd_params, random_state=rng, mean=mean, std=std
+        )
+    else:
+        raise ValueError(f"Unknown simulator '{simulator}'. Allowed values are 'EMM' or 'MTK'.")
+
     geom = RegionGeom.create(
         CircleSkyRegion(pointing_position, simu_radius), axes=[energy_axis]
     )
@@ -161,7 +182,7 @@ def simulate_flux_points(
         empty_i = empty.copy(name=f"dataset-{idx}")
         dataset = maker.run(empty_i, obs)
         dataset.models = model_simu
-        dataset.fake()
+        dataset.fake(random_state=rng)
         datasets.append(dataset)
 
     model_fit = SkyModel(spectral_model=spectral_model, name="model-fit")
@@ -179,21 +200,28 @@ def simulate_flux_points(
 
 def from_flux_points(flux_points):
     """
-    Extracts numpy arrays for time, flux, and error from a `FluxPoints` object.
+    Extracts time, flux, and error arrays from a `FluxPoints` object.
+
+    Returns
+    -------
+    time : astropy.units.Quantity
+        Bin centres relative to the time axis reference time, in days.
+    flux, flux_err : numpy.ndarray
+        The ``norm`` and ``norm_err`` values, flattened.
     """
     try:
         from gammapy.estimators import FluxPoints
     except ImportError as e:
         raise RuntimeError(
             "The `gammapy` package is required for this function. "
-            "Please install to use `simulate_flux_points`."
+            "Please install it to use `from_flux_points`."
         ) from e
 
     if not isinstance(flux_points, FluxPoints):
         raise TypeError("Input must be a gammapy.estimators.FluxPoints object.")
 
-    times = flux_points.geom.axes["time"].time_mid - flux_points.geom.axes["time"].reference_time 
-    time = times.value * u.d
+    time_axis = flux_points.geom.axes["time"]
+    time = (time_axis.time_mid - time_axis.reference_time).to(u.d)
 
     flux = flux_points.norm.data.flatten()
     flux_err = flux_points.norm_err.data.flatten()

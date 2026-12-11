@@ -24,6 +24,10 @@ dependencies = [
     "astropy"
 ]
 
+[project.optional-dependencies]
+gammapy = ["gammapy>=2.0", "regions"]
+test = ["pytest", "gammapy>=2.0", "regions"]
+
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["gammapy_SyLC*"] # Natively excludes 'paper' and local folders from the wheel

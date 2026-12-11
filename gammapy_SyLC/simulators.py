@@ -1,7 +1,7 @@
 import numpy as np
 
 def _random_state(init):
-    if isinstance(init, (np.integer)):
+    if isinstance(init, (int, np.integer)) and not isinstance(init, bool):
         return np.random.RandomState(init)
     elif init == "random-seed":
         return np.random.RandomState(None)
@@ -255,8 +255,14 @@ def Emmanoulopoulos_lightcurve_simulator(
     x_min = max(1e-20, mean - 5*std) 
     x_max = mean + 50 * std
     xx = np.linspace(x_min, x_max, 10000)
-    cdf = np.cumsum(pdf(xx, **pdf_params, mean=mean, std=std))
-    cdf = cdf / cdf[-1] if cdf[-1] > 0 else cdf
+    cdf = np.cumsum(pdf(xx, **(pdf_params or {}), mean=mean, std=std))
+    if not cdf[-1] > 0:
+        raise ValueError(
+            "The PDF is zero everywhere for the given `pdf_params`, `mean` and `std` "
+            "(e.g. the shape parameter is below the physical bound). "
+            "Check that the parameters are compatible with a non-negative flux distribution."
+        )
+    cdf = cdf / cdf[-1]
 
     rand_vals = random_state.rand(nsims * npoints)
     lc_sim = np.interp(rand_vals, cdf, xx).reshape(nsims, npoints)

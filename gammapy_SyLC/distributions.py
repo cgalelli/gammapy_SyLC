@@ -6,6 +6,11 @@ def get_physical_bounds(mean, std, dist_type):
     """
     Returns the physical limit for the shape parameter to ensure loc >= 0.
     """
+    if mean <= 0:
+        raise ValueError(
+            f"`mean` must be strictly positive for the {dist_type} PDF, got mean={mean}. "
+            "Pass a positive `mean` (and matching `std`) to the simulator."
+        )
     cv = std / mean
     if dist_type == "lognormal":
         return np.sqrt(np.log(1 + cv**2))
