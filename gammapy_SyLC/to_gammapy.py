@@ -139,10 +139,10 @@ def simulate_flux_points(
     m = RegionNDMap.create(
         region=PointSkyRegion(center=pointing_position),
         axes=[time_axis],
-        unit="cm-2s-1TeV-1",
+        unit="",  # the template is a dimensionless norm multiplying spectral_model
     )
 
-    m.quantity = model_sim
+    m.quantity = np.asarray(model_sim) * u.dimensionless_unscaled
 
     temporal_model = LightCurveTemplateTemporalModel(m, t_ref=tref)
 

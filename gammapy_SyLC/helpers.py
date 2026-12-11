@@ -234,16 +234,21 @@ def _pdf_fit_helper(
     fit_param_names = [p for p in param_names if p not in ['mean', 'std']]
     pdf_params = dict(zip(fit_param_names, pdf_params_list))
 
-    pdf_interpolated = interp_pdf(
-        psd,
-        pdf,
-        psd_params,
-        pdf_params,
-        obs_times,
-        nsims=nsims,
-        mean=mean,
-        std=std,
-    )
+    try:
+        pdf_interpolated = interp_pdf(
+            psd,
+            pdf,
+            psd_params,
+            pdf_params,
+            obs_times,
+            nsims=nsims,
+            mean=mean,
+            std=std,
+        )
+    except ValueError:
+        # Unphysical parameters (PDF identically zero): penalise, as for NaNs below,
+        # so the optimiser moves away instead of aborting the fit.
+        return 1.e11
 
     if np.any(np.isnan(pdf_interpolated(flux))): nll = 1.e11
 
